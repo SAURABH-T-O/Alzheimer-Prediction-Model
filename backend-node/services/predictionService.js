@@ -159,12 +159,25 @@ export async function predictMriScan({ contentType, fileName, imageBytes }) {
   const body = await response.json().catch(() => null);
   if (!response.ok || !body?.success || !body?.data) {
     const detail = body?.detail || body?.error?.message;
-    throw new ApiError(response.status >= 400 && response.status < 500 ? response.status : 502, 'MRI_SERVICE_ERROR', detail || 'The MRI prediction service returned an invalid response.');
+    throw new ApiError(
+      response.status >= 400 && response.status < 500 ? response.status : 502,
+      'INVALID_MRI_IMAGE',
+      detail || 'The MRI prediction service returned an invalid response.'
+    );
   }
 
-  const { dementia_detected: dementiaDetected, predicted_stage: predictedStage, class_index: classIndex } = body.data;
+  const { dementia_detected: dementiaDetected, predicted_stage: predictedStage, class_index: classIndex, confidence } = body.data;
   if (!['Yes', 'No'].includes(dementiaDetected) || typeof predictedStage !== 'string' || !Number.isInteger(classIndex) || classIndex < 0 || classIndex > 3) {
     throw new ApiError(502, 'INVALID_ML_RESPONSE', 'The MRI prediction service returned an invalid result.');
+  }
+
+  const confidenceScore = typeof confidence === 'number' ? confidence : null;
+  if (confidenceScore !== null && confidenceScore < 35.0) {
+    throw new ApiError(
+      422,
+      'LOW_CONFIDENCE',
+      `Classification confidence is ${confidenceScore.toFixed(1)}%, which is below the required 35% threshold. The image may not be a valid brain MRI scan.`
+    );
   }
 
   return {
@@ -173,6 +186,7 @@ export async function predictMriScan({ contentType, fileName, imageBytes }) {
       dementiaDetected,
       predictedStage,
       classIndex,
+      confidence: confidenceScore,
       status: 'success',
     },
   };

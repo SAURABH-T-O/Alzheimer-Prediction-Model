@@ -241,13 +241,13 @@ async function predictMriScan(file) {
       body: file
     });
   } catch (_) {
-    throw new Error('MRI PREDICTION SERVICE UNAVAILABLE.');
+    throw new Error('MRI prediction service is currently unavailable.');
   }
   const body = await response.json().catch(() => null);
-  if (!response.ok || !body?.success) {
-    throw new Error(body?.error?.message?.toUpperCase() || body?.detail?.toUpperCase() || 'MRI PREDICTION REQUEST FAILED.');
+  if (!response.ok || (body && body.success === false)) {
+    throw new Error(body?.error?.message || body?.detail || 'MRI prediction request failed.');
   }
-  return body.data;
+  return body?.data || body;
 }
 
 function PredictionMethodPage() {
@@ -358,8 +358,23 @@ function MriPredictionPage({ setMriResult }) {
     setIsSubmitting(true);
     setError('');
     try {
-      const result = await predictMriScan(selectedFile);
-      setMriResult(result);
+      const toDataUrl = (file) =>
+        new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+
+      const [result, dataUrl] = await Promise.all([
+        predictMriScan(selectedFile),
+        toDataUrl(selectedFile),
+      ]);
+      setMriResult({
+        ...result,
+        imageUrl: dataUrl,
+        fileName: selectedFile.name,
+      });
       navigate('/mri-result');
     } catch (err) {
       setError(err.message || 'MRI PREDICTION SERVICE UNAVAILABLE.');
@@ -426,7 +441,21 @@ function MriPredictionPage({ setMriResult }) {
               </div>
             )}
 
-            {error && <p className="mri-error" role="alert">{error}</p>}
+            {error && (
+              <div className="mri-error-banner" role="alert">
+                <div className="mri-error-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="12" y1="8" x2="12" y2="12" />
+                    <line x1="12" y1="16" x2="12.01" y2="16" />
+                  </svg>
+                </div>
+                <div className="mri-error-content">
+                  <strong>Invalid Image Detected</strong>
+                  <p>{error}</p>
+                </div>
+              </div>
+            )}
             <div className="button-row">
               <button className="assessment-button secondary" type="button" onClick={() => navigate('/predict')}>
                 ← Back
@@ -965,6 +994,15 @@ function ResultPage({ result, formData, onReset }) {
 
 function MriResultPage({ result, onReset }) {
   useEffect(() => {
+    document.documentElement.classList.add('light-theme');
+    document.body.classList.add('light-theme');
+    return () => {
+      document.documentElement.classList.remove('light-theme');
+      document.body.classList.remove('light-theme');
+    };
+  }, []);
+
+  useEffect(() => {
     if (!result) navigate('/predict/mri');
   }, [result]);
 
@@ -982,17 +1020,50 @@ function MriResultPage({ result, onReset }) {
             <p className="assessment-subtitle">Here is the classification returned by the MRI model.</p>
           </div>
         </section>
-        <section className="result-card" aria-labelledby="mri-result-title">
-          <p className="assessment-eyebrow">MRI MODEL OUTPUT</p>
-          <h2 id="mri-result-title">{result.predictedStage}</h2>
-          <p className="result-class">Dementia detected by model: <strong>{result.dementiaDetected}</strong></p>
-          <p className="result-disclaimer">This is a model-generated classification, not a medical diagnosis. Discuss scan results and health concerns with a qualified healthcare professional.</p>
+
+        <section className="result-card mri-result-card" aria-labelledby="mri-result-title">
+          <div className="mri-result-layout">
+            <div className="mri-result-info">
+              <p className="assessment-eyebrow">MRI MODEL OUTPUT</p>
+              <h2 id="mri-result-title">{result.predictedStage}</h2>
+              <p className="result-class">
+                Dementia detected by model: <strong>{result.dementiaDetected}</strong>
+                {result.confidence != null && (
+                  <span className="result-confidence-tag"> • Confidence: <strong>{result.confidence}%</strong></span>
+                )}
+              </p>
+              <p className="result-disclaimer">
+                This is a model-generated classification, not a medical diagnosis. Discuss scan results and health concerns with a qualified healthcare professional.
+              </p>
+            </div>
+            {result.imageUrl && (
+              <div className="mri-result-scan-container">
+                <img
+                  src={result.imageUrl}
+                  alt={result.fileName || 'Uploaded MRI scan'}
+                  className="mri-result-scan-img"
+                />
+              </div>
+            )}
+          </div>
         </section>
+
         <div className="result-actions">
-          <button className="assessment-button primary" type="button" onClick={() => { onReset(); navigate('/predict/mri'); }}>
+          <button
+            className="assessment-button primary"
+            type="button"
+            onClick={() => {
+              onReset();
+              navigate('/predict/mri');
+            }}
+          >
             Analyze another MRI
           </button>
-          <button className="assessment-button secondary" type="button" onClick={() => navigate('/predict')}>
+          <button
+            className="assessment-button secondary"
+            type="button"
+            onClick={() => navigate('/predict')}
+          >
             Choose prediction method
           </button>
         </div>
